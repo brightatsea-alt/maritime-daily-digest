@@ -29,7 +29,7 @@ var TX = {
   webwait:"신뢰할 수 있는 해사 매체에서 찾는 중…",weberr:"외부 검색에 실패했습니다. 아래 신뢰 매체에서 직접 확인해 주세요.",
   ext:"신뢰할 수 있는 사이트에서 찾아보기",extnote:"아래 링크는 해당 매체의 검색 결과를 새 창으로 엽니다.",
   websrc:"출처",privacy:"이 챗봇은 사이트의 해사 뉴스와 사용 방법에 대해서만 답합니다. 개인정보(이름·연락처·주소·계좌 등)나 개인적인 질문에는 답하지 않습니다. 입력하신 개인정보는 저장하거나 전송하지 않았습니다.",
-  empty:"질문을 입력해 주세요.",closest:function(n,q){return "‘"+q+"’와 정확히 일치하는 기사는 사이트에 없습니다. 가장 근접한 기사 "+n+"건을 관련도 순으로 보여드립니다.";},scope:function(n,a,b,c){return "검색 범위: 지난 "+n+"개 호 전체("+a+" ~ "+b+") + 주제별 탭 7개, 기사 "+c.toLocaleString()+"건";},thinking:"질문을 이해하는 중…",ranking:"관련도 순으로 정리하는 중…",understood:function(r){return r?"이해한 질문: "+r:"";},offtopic:"이 챗봇은 해운·해사 뉴스와 사이트 사용법에 대해서만 답합니다.",webbtn:"🔎 외부 매체에서 찾기",webtitle:"신뢰할 수 있는 해사 매체 검색 결과",weblimit:"오늘의 외부 검색 한도에 도달했습니다. 아래 링크로 직접 확인해 주세요.",latest:function(d,n){return d+" 최신 호의 주요 뉴스입니다 (전체 "+n+"건 중 Top News·사고 우선).";}},
+  empty:"질문을 입력해 주세요.",aiAnswer:"AI 요약",semscope:" · 문맥(의미) 검색: 최근 약 4,400건",closest:function(n,q){return "‘"+q+"’와 정확히 일치하는 기사는 사이트에 없습니다. 가장 근접한 기사 "+n+"건을 관련도 순으로 보여드립니다.";},scope:function(n,a,b,c){return "검색 범위: 지난 "+n+"개 호 전체("+a+" ~ "+b+") + 주제별 탭 7개, 기사 "+c.toLocaleString()+"건";},thinking:"질문을 이해하는 중…",ranking:"관련도 순으로 정리하는 중…",understood:function(r){return r?"이해한 질문: "+r:"";},offtopic:"이 챗봇은 해운·해사 뉴스와 사이트 사용법에 대해서만 답합니다.",webbtn:"🔎 외부 매체에서 찾기",webtitle:"신뢰할 수 있는 해사 매체 검색 결과",weblimit:"오늘의 외부 검색 한도에 도달했습니다. 아래 링크로 직접 확인해 주세요.",latest:function(d,n){return d+" 최신 호의 주요 뉴스입니다 (전체 "+n+"건 중 Top News·사고 우선).";}},
  EN:{title:"Digest assistant",sub:"Site news and how-to",ph:"e.g. PSC detention news, car carrier fire, how to use",send:"Send",close:"Close",open:"Open chatbot",
   hello:"Hello. I am the Maritime Daily Digest assistant. I search every past edition since June 2026 and every topic tab and list as many related stories as I can find, and I explain what the site is for and how to use it. I do not answer personal questions or handle personal data.",
   chips:["Purpose of this site","How to use","Today's top news","PSC detention","Car carrier fire","Cyber security","EU ETS / FuelEU","Seafarer leadership"],
@@ -40,7 +40,7 @@ var TX = {
   webwait:"Searching reliable maritime sources…",weberr:"The web search failed. Please check the reliable sources below.",
   ext:"Look it up on reliable sites",extnote:"Each link opens that outlet's search results in a new window.",
   websrc:"Sources",privacy:"This assistant only answers about the site's maritime news and how to use it. It does not answer personal questions or handle personal data (names, contacts, addresses, accounts, etc.). Nothing you typed was stored or sent.",
-  empty:"Please type a question.",closest:function(n,q){return "No story on the site matches \u201c"+q+"\u201d exactly. Here are the "+n+" closest stories, most relevant first.";},scope:function(n,a,b,c){return "Searched: all "+n+" past editions ("+a+" to "+b+") + 7 topic tabs, "+c.toLocaleString()+" stories";},thinking:"Understanding your question…",ranking:"Ranking by relevance…",understood:function(r){return r?"Understood as: "+r:"";},offtopic:"This assistant only answers about shipping and maritime news and how to use this site.",webbtn:"🔎 Search external outlets",webtitle:"Results from reliable maritime outlets",weblimit:"Today's external search limit has been reached. Please use the links below.",latest:function(d,n){return "Top stories from the latest edition, "+d+" ("+n+" items in total; Top News and accidents first).";}}
+  empty:"Please type a question.",aiAnswer:"AI summary",semscope:" · meaning-based search: newest ~4,400 stories",closest:function(n,q){return "No story on the site matches \u201c"+q+"\u201d exactly. Here are the "+n+" closest stories, most relevant first.";},scope:function(n,a,b,c){return "Searched: all "+n+" past editions ("+a+" to "+b+") + 7 topic tabs, "+c.toLocaleString()+" stories";},thinking:"Understanding your question…",ranking:"Ranking by relevance…",understood:function(r){return r?"Understood as: "+r:"";},offtopic:"This assistant only answers about shipping and maritime news and how to use this site.",webbtn:"🔎 Search external outlets",webtitle:"Results from reliable maritime outlets",weblimit:"Today's external search limit has been reached. Please use the links below.",latest:function(d,n){return "Top stories from the latest edition, "+d+" ("+n+" items in total; Top News and accidents first).";}}
 };
 
 var ABOUT = {
@@ -150,6 +150,9 @@ function loadAll(progress){
  loadingP = Promise.all(jobs).then(function(){ corpus = build(); return corpus; });
  return loadingP;
 }
+function fnv(s){ var h = 0x811c9dc5; for(var i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h>>>0).toString(16).padStart(8,"0"); }
+var BYH = null;
+function byHash(h){ if(!BYH){ BYH = {}; corpus.forEach(function(r){ if(!BYH[r.h]) BYH[r.h] = r; }); } return BYH[h]; }
 function build(){
  var out = [], seen = {};
  var push = function(it, src){
@@ -158,7 +161,7 @@ function build(){
   var kt = it.title || it.k || "", et = it.eTitle || it.e || "";
   var ks = it.kSum || it.kFig || "", es = it.eSum || it.eFig || "";
   var ki = it.kImp || it.kLes || "", ei = it.eImp || it.eLes || "";
-  out.push({date:it.date||src.date||"", code:it.code||"", src:it.src||it.org||it.orgEN||"", url:url, kt:kt, et:et, ks:ks, es:es, ki:ki, ei:ei, tab:src.tab||"",
+  out.push({h:fnv(url+"|"+kt), date:it.date||src.date||"", code:it.code||"", src:it.src||it.org||it.orgEN||"", url:url, kt:kt, et:et, ks:ks, es:es, ki:ki, ei:ei, tab:src.tab||"",
    hay:norm([kt,et,ks,es,ki,ei,it.kCause,it.eCause,it.src,it.org,it.orgEN,it.tag,it.tagEN].join(" ")), head:norm(kt+" "+et)});
  };
  var A = window.DIGEST_ARCHIVE || {};
@@ -320,11 +323,12 @@ function scoredSearch(p, strict){
  }
  return res;
 }
-function scope(){ var man=window.DIGEST_MANIFEST||[]; return T().scope(man.length, man[man.length-1]||'', man[0]||'', corpus?corpus.length:0); }
+function scope(){ var man=window.DIGEST_MANIFEST||[]; return T().scope(man.length, man[man.length-1]||'', man[0]||'', corpus?corpus.length:0) + (API ? T().semscope : ''); }
 function showResults(q, box, res, note){
  box.insertAdjacentHTML('beforeend','<div class="mddc-note" style="margin-bottom:4px">'+esc(scope())+'</div>');
  if(res.hits.length){
   box.insertAdjacentHTML("beforeend", '<div><b>'+esc(res.closest ? T().closest(res.hits.length, q) : T().found(res.hits.length, q))+'</b>'+(note?'<div class="mddc-note">'+esc(note)+'</div>':'')+(res.partial?'<div class="mddc-note">'+esc(T().partial)+'</div>':'')+'</div>');
+  if(res.answer) box.insertAdjacentHTML("beforeend", '<div class="mddc-webans" style="margin:6px 0 4px"><b>'+esc(T().aiAnswer)+'</b><div style="margin-top:4px">'+esc(res.answer)+'</div></div>');
   listInto(box, res.hits);
   if(res.closest || res.partial || res.hits.length < 3) webButton(q, box);
  } else {
@@ -348,21 +352,28 @@ function answer(q){
  if(RX_HOW.test(q)){ add(HOWTO[lang]+chips([T().chips[0],T().chips[2]])); return; }
  var box = add('<span class="mddc-note">'+esc(API ? T().thinking : T().loading)+'</span>');
  var parsed = API ? api("/parse", {q:q, lang:lang}).catch(function(){ return null; }) : Promise.resolve(null);
- Promise.all([parsed, loadAll(function(d,t){ var n=box.querySelector(".mddc-note"); if(n && !API) n.textContent = T().loading + d + "/" + t; })]).then(function(v){
-  var p = v[0]; box.innerHTML = "";
+ var sem = API ? api("/semantic", {q:q, lang:lang}).catch(function(){ return null; }) : Promise.resolve(null);
+ Promise.all([parsed, loadAll(function(d,t){ var n=box.querySelector(".mddc-note"); if(n && !API) n.textContent = T().loading + d + "/" + t; }), sem]).then(function(v){
+  var p = v[0], sv = v[2]; box.innerHTML = "";
   if(p && p.intent==="personal"){ box.classList.add("mddc-warn"); box.textContent = T().privacy; return; }
   if(p && p.intent==="offtopic"){ box.textContent = T().offtopic; return; }
   if(p && p.intent==="about"){ box.innerHTML = ABOUT[lang]; return; }
   if(p && p.intent==="howto"){ box.innerHTML = HOWTO[lang]; return; }
   if(RX_LATEST.test(q) && latest(box)) return;
-  if(!p || !p.concepts || !p.concepts.length){ showResults(q, box, search(q)); return; }
-  var res = search(q, planFrom(p));
+  // meaning-based hits (newest ~4,400 stories): bge-m3 embedding of the question, nearest stories
+  var semHits = []; ((sv && sv.ids) || []).forEach(function(x){ if(x[1] >= 0.35){ var r = byHash(x[0]); if(r) semHits.push(r); } });
+  if((!p || !p.concepts || !p.concepts.length) && !semHits.length){ showResults(q, box, search(q)); return; }
+  p = p || {concepts:[], broad:[]};
+  var res = p.concepts && p.concepts.length ? search(q, planFrom(p)) : {hits:[], partial:true};
   if(!res.hits.length && (p.from||p.to)){ var pl = planFrom(p); pl.from=null; pl.to=null; res = search(q, pl); }
   if(!res.hits.length){ var loc = search(q); if(loc.hits.length && !loc.partial) res = loc; }
-  // candidates for Claude: strict hits first, then every story scored over all key ideas + related terms (closest matches)
+  // keyword candidates: strict hits first, then every story scored over key ideas + related terms
   var cand = scoredSearch(p, res.partial ? [] : res.hits), closest = res.partial || res.hits.length < 5;
   if(!closest){ var sk = {}; res.hits.forEach(function(r){ sk[r.url+"|"+r.kt]=1; }); var extra = 0; cand = cand.filter(function(r){ if(sk[r.url+"|"+r.kt]) return true; return ++extra <= 30; }); }
-  if(cand.length){ res = {hits: cand, partial: false}; }
+  // merge meaning-based and keyword candidates (alternating), so context matches reach Claude even without shared words
+  var seen = {}, merged = [], i = 0;
+  while(i < semHits.length || i < cand.length){ [semHits[i], cand[i]].forEach(function(r){ if(r && !seen[r.url+"|"+r.kt]){ seen[r.url+"|"+r.kt]=1; merged.push(r); } }); i++; }
+  res = {hits: merged, partial: false};
   if(!res.hits.length){ showResults(q, box, res, T().understood(p.rewrite||"")); return; }
   var top = res.hits.slice(0, 60);
   box.innerHTML = '<span class="mddc-note">'+esc(T().ranking)+'</span>';
@@ -373,8 +384,8 @@ function answer(q){
    var hits = ranked.concat(res.hits.slice(60));
    if(!hits.length) hits = top.slice(0, 10);
    var exact = (j.exact||[]).length;
-   box.innerHTML = ""; showResults(q, box, {hits:hits, partial:res.partial && !closest, closest: closest && !exact}, T().understood(p.rewrite||""));
-  }).catch(function(){ box.innerHTML = ""; showResults(q, box, {hits:res.hits, partial:res.partial, closest:closest}, T().understood(p.rewrite||"")); });
+   box.innerHTML = ""; showResults(q, box, {hits:hits, closest: closest && !exact, answer: j.answer || ""}, T().understood(p.rewrite||""));
+  }).catch(function(){ box.innerHTML = ""; showResults(q, box, {hits:res.hits, closest:closest}, T().understood(p.rewrite||"")); });
  });
 }
 

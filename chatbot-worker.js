@@ -2,6 +2,9 @@
    POST /parse  {q, lang}            -> question understanding (Haiku): intent, concepts (KR+EN synonyms), broad terms, sections, date range
    POST /rerank {q, lang, items}     -> relevance / closeness order of up to 60 candidate items (Haiku)
    POST /web    {q, lang}            -> reliable-source web search, only when the user presses the button (Haiku + web_search)
+   POST /semantic {q}                -> meaning-based search: bge-m3 embedding of the question, nearest stories from Vectorize
+   GET  /sync   (also every 15 min by cron) -> keeps the newest ~4,400 digest stories embedded in Vectorize (free-plan size)
+   Bindings: AI (Workers AI), VEC (Vectorize index mdd-news, 1024 dims, cosine), LIMITS (KV)
    Settings → Variables and Secrets:  CLAUDE_API_KEY (Secret, entered by the owner)
    Optional: CLAUDE_MODEL (default claude-haiku-5-5), WEB_DAILY_LIMIT (default 50), API_DAILY_LIMIT (default 3000)
    Optional KV binding named LIMITS for exact daily counters (otherwise best-effort per instance). Nothing is stored about users. */
@@ -22,7 +25,7 @@ Rules:
 - broad: 6-15 lowercase Korean and English words for finding the CLOSEST related articles when no article matches exactly. If the question names a specific ship, company, port or person, add its category words (ship type e.g. "car carrier","pctc","ro-ro","자동차선"; incident type e.g. "grounding","좌초","allision","접촉"; investigating body e.g. "ntsb","maib","해양안전심판원"; owner/operator or class if you know it), plus the general topic words. Infer a named ship's type from naming conventions you know (e.g. "Morning …", "Glovis …", "Höegh …", "Grand …" = car carriers / PCTC; "Maersk …", "MSC …", "Ever …" = container ships) and add those type words. Never invent facts in "rewrite".
 - from/to only when the question states a period ("지난주", "10월", "last 3 months").`;
 
-const RERANK_SYS = `Rank news items (headline + short summary) by how close they are to what the user is looking for on a maritime news site. If no item is exactly about it (e.g. the named ship is not mentioned), put the closest items first: same incident or vessel type, same investigating body, same company or port, same topic. Return ONLY JSON {"order":[ids most relevant first],"drop":[ids clearly unrelated],"exact":[ids that are exactly about the request]}. Keep every id that is at least loosely related in "order".`;
+const RERANK_SYS = `Rank news items (headline + short summary) by how close they are to what the user is looking for on a maritime news site. If no item is exactly about it (e.g. the named ship is not mentioned), put the closest items first: same incident or vessel type, same investigating body, same company or port, same topic. Return ONLY JSON {"order":[ids most relevant first],"drop":[ids clearly unrelated],"exact":[ids that are exactly about the request],"answer":"2-3 sentences in the requested language explaining which items best answer the question and why; say plainly if none is exactly about it"}. Keep every id that is at least loosely related in "order".`;
 
 const WEB_SYS = {
   KR: "당신은 Maritime Daily Digest(해운·선박관리 뉴스 사이트)의 도우미입니다. 해사 관련 질문에만 답하고, 개인정보·개인적인 질문·해사와 무관한 질문은 정중히 거절합니다. 웹 검색으로 신뢰할 수 있는 해사 매체·기관의 최신 기사를 찾아, 관련 뉴스를 최대한 많이 '날짜 · 매체 — 한 줄 요약' 형식의 목록으로 보여 주세요. 확인되지 않은 내용은 추측하지 말고, 한국어로 답하세요.",
@@ -63,12 +66,71 @@ async function claude(env, body) {
 }
 const textOf = (d) => (d.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
 
+// ---------- vector index sync (newest digest stories only, to stay inside the free Vectorize size) ----------
+const SITE = "https://brightatsea-alt.github.io/maritime-daily-digest/";
+const VEC_MAX = +4400;
+function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, "0"); }
+async function getJSON(env, k, dflt) { if (!env.LIMITS) return dflt; const v = await env.LIMITS.get(k); return v ? JSON.parse(v) : dflt; }
+async function syncStep(env) {
+  if (!env.AI || !env.VEC || !env.LIMITS) return { ok: false, error: "bindings missing" };
+  const man = await (await fetch(SITE + "manifest.json?t=" + Date.now(), { cf: { cacheTtl: 0 } })).json();
+  const dates = Array.isArray(man) ? man : (man.dates || man.manifest || []);
+  const done = await getJSON(env, "vx:done", {});           // { date: count }
+  let cum = 0, target = null;
+  for (const d of dates) {                                    // newest first
+    if (done[d] != null) { cum += done[d]; continue; }
+    target = d; break;
+  }
+  // drop dates that fall outside the window (oldest first)
+  const keep = {}; let c2 = 0; const drop = [];
+  for (const d of dates) { if (done[d] == null) continue; if (c2 + done[d] <= VEC_MAX) { keep[d] = done[d]; c2 += done[d]; } else drop.push(d); }
+  for (const d of Object.keys(done)) if (!dates.includes(d)) drop.push(d);
+  if (drop.length) {
+    const d = drop[0]; const ids = await getJSON(env, "vx:ids:" + d, []);
+    for (let i = 0; i < ids.length; i += 500) await env.VEC.deleteByIds(ids.slice(i, i + 500));
+    delete done[d]; await env.LIMITS.put("vx:done", JSON.stringify(done)); await env.LIMITS.delete("vx:ids:" + d);
+    return { ok: true, action: "dropped", date: d, stored: c2 };
+  }
+  if (!target) return { ok: true, action: "up to date", stored: cum, dates: Object.keys(done).length };
+  const src = await (await fetch(SITE + "digest-" + target + ".js?t=" + Date.now())).text();
+  const at = src.indexOf("]=", src.indexOf("DIGEST_ARCHIVE["));
+  const dg = JSON.parse(src.slice(at + 2).trim().replace(/;\s*$/, ""));
+  const items = [], seen = {};
+  for (const sec of dg.sections || []) for (const it of sec.items || []) {
+    const h = fnv((it.url || it.link || "") + "|" + (it.title || it.k || "")); if (seen[h]) continue; seen[h] = 1;
+    const txt = [it.title, it.eTitle, (it.kSum || "").slice(0, 300), (it.eSum || "").slice(0, 300), it.src].filter(Boolean).join(" \n ");
+    items.push({ id: target + ":" + h, txt });
+  }
+  if (cum + items.length > VEC_MAX) {
+    const idx = dates.filter((d) => done[d] != null), oldest = idx[idx.length - 1];
+    if (!oldest || oldest > target) return { ok: true, action: "window full", stored: cum };
+    const ids0 = await getJSON(env, "vx:ids:" + oldest, []);
+    for (let i = 0; i < ids0.length; i += 500) await env.VEC.deleteByIds(ids0.slice(i, i + 500));
+    delete done[oldest]; await env.LIMITS.put("vx:done", JSON.stringify(done)); await env.LIMITS.delete("vx:ids:" + oldest);
+    return { ok: true, action: "made room", dropped: oldest, next: target };
+  }
+  const ids = [];
+  for (let i = 0; i < items.length; i += 25) {
+    const part = items.slice(i, i + 25);
+    const e = await env.AI.run("@cf/baai/bge-m3", { text: part.map((x) => x.txt) });
+    const vs = e.data || e.response || [];
+    await env.VEC.upsert(part.map((x, j) => ({ id: x.id, values: vs[j] })).filter((x) => x.values));
+    part.forEach((x) => ids.push(x.id));
+  }
+  done[target] = ids.length;
+  await env.LIMITS.put("vx:ids:" + target, JSON.stringify(ids));
+  await env.LIMITS.put("vx:done", JSON.stringify(done));
+  return { ok: true, action: "indexed", date: target, items: ids.length, stored: cum + ids.length };
+}
+
 export default {
+  async scheduled(event, env, ctx) { ctx.waitUntil(syncStep(env).then((r) => console.log("sync", JSON.stringify(r))).catch((e) => console.log("sync-error", String(e)))); },
   async fetch(req, env) {
     const origin = req.headers.get("Origin") || "";
     if (req.method === "OPTIONS") return new Response(null, { headers: hdr(origin) });
     const path = new URL(req.url).pathname.replace(/\/+$/, "");
-    if (req.method === "GET" && (path === "" || path === "/health")) return out({ ok: true, key: !!env.CLAUDE_API_KEY, v: 4 }, origin);
+    if (req.method === "GET" && (path === "" || path === "/health")) return out({ ok: true, key: !!env.CLAUDE_API_KEY, v: 5, vec: !!env.VEC, ai: !!env.AI }, origin);
+    if (req.method === "GET" && path === "/sync") return out(await syncStep(env), origin);
     if (req.method !== "POST") return out({ error: "POST only" }, origin, 405);
     if (!ORIGINS.includes(origin)) return out({ error: "origin" }, origin, 403);
     if (!env.CLAUDE_API_KEY) return out({ error: "no key" }, origin, 503);
@@ -93,9 +155,18 @@ export default {
         const items = (Array.isArray(b.items) ? b.items : []).slice(0, 60).map((x) => ({ id: +x.id, t: String(x.t || "").slice(0, 320) }));
         if (!items.length) return out({ order: [] }, origin);
         const list = items.map((x) => x.id + ": " + x.t).join("\n"), hint = String(b.hint || "").slice(0, 300);
-        const d = await claude(env, { max_tokens: 1000, system: RERANK_SYS, messages: [{ role: "user", content: "Question: " + q + (hint ? "\nSearch hints (likely category of what is asked): " + hint : "") + "\n\nItems:\n" + list }] });
+        const d = await claude(env, { max_tokens: 1400, system: RERANK_SYS + (lang === "EN" ? " Write the answer in English." : " Write the answer in Korean."), messages: [{ role: "user", content: "Question: " + q + (hint ? "\nSearch hints (likely category of what is asked): " + hint : "") + "\n\nItems:\n" + list }] });
         const p = json(textOf(d)) || {}, ids = new Set(items.map((x) => x.id));
-        return out({ order: (p.order || []).map(Number).filter((i) => ids.has(i)), drop: (p.drop || []).map(Number).filter((i) => ids.has(i)), exact: (p.exact || []).map(Number).filter((i) => ids.has(i)) }, origin);
+        return out({ order: (p.order || []).map(Number).filter((i) => ids.has(i)), drop: (p.drop || []).map(Number).filter((i) => ids.has(i)), exact: (p.exact || []).map(Number).filter((i) => ids.has(i)), answer: String(p.answer || "").slice(0, 700) }, origin);
+      }
+      if (path === "/semantic") {
+        if (!env.AI || !env.VEC) return out({ ids: [], error: "no vector index" }, origin);
+        if (!(await count(env, "api", +(env.API_DAILY_LIMIT || 3000)))) return out({ error: "daily" }, origin, 429);
+        const e = await env.AI.run("@cf/baai/bge-m3", { text: [q] });
+        const v = (e.data || e.response || [])[0];
+        if (!v) return out({ ids: [] }, origin);
+        const r = await env.VEC.query(v, { topK: 100 });
+        return out({ ids: (r.matches || []).map((m) => [String(m.id).split(":")[1], Math.round(m.score * 1000) / 1000]) }, origin);
       }
       if (path === "/web") {
         if (!(await count(env, "web", +(env.WEB_DAILY_LIMIT || 50)))) return out({ error: "daily" }, origin, 429);
