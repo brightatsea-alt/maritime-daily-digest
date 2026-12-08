@@ -47,13 +47,20 @@ Return JSON only — no markdown fences, no commentary.`;
   }
   content.push({ type: 'text', text: 'Now return the JSON object.' });
 
-  const model = env.CLAUDE_MODEL || 'claude-sonnet-5-5';
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': env.CLAUDE_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model, max_tokens: 16000, temperature: 0, system, messages: [{ role: 'user', content }] }),
-  });
-  if (!res.ok) { const t = await res.text(); return json({ error: `Claude API ${res.status}: ${t.slice(0, 500)}` }, 502); }
+  // Self-healing model chain (no temperature — current models reject it with HTTP 400).
+  const chain = [...new Set([env.CLAUDE_MODEL, 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-opus-5-5', 'claude-sonnet-4-6', 'claude-haiku-5-5'].filter(Boolean))];
+  let res, model, errText = '';
+  for (model of chain) {
+    res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': env.CLAUDE_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model, max_tokens: 16000, system, messages: [{ role: 'user', content }] }),
+    });
+    if (res.ok) break;
+    errText = await res.text();
+    if (!(res.status === 404 || /not.?found|retired|deprecat|does not exist|invalid model|model:/i.test(errText))) break;
+  }
+  if (!res.ok) { return json({ error: `Claude API ${res.status}: ${errText.slice(0, 500)}` }, 502); }
   const data = await res.json();
   const text = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
   const parsed = extractJson(text);
