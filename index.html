@@ -861,7 +861,7 @@ var L = LBL[lang];
 var acc = isAcc && (it.kCause!=null || it.eCause!=null);
 var pk = function(kr, en){ return (lang==="KR") ? (kr||en||"") : (en||kr||""); };
 var html = '<div class="card'+(acc?" acc":"")+'">';
-html += '<div class="top"><span class="code">'+esc(it.code)+'</span><span class="meta">'+esc(srcTx(it.src))+' · '+esc(it._adate||it.date||"")+'</span></div>';
+html += '<div class="top"><span class="code">'+esc(it.code)+'</span>'+(it._from?'<span class="code" style="background:#eef1f5;color:#5b6b7f">'+esc(it._from.slice(5).replace("-","/"))+(lang==="KR"?"호":"")+'</span>':'')+'<span class="meta">'+esc(srcTx(it.src))+' · '+esc(it._adate||it.date||"")+'</span></div>';
 /* two schemas exist in the archive: legacy (title=EN, titleKR=KR) and current (title=KR, eTitle=EN) */
 var ttl = (lang==="KR") ? (it.titleKR || it.title || "") : (it.eTitle || it.title || "");
 html += '<h3>'+esc(ttl)+'</h3>';
@@ -1550,8 +1550,17 @@ if(!current){ main.innerHTML='<div class="empty">데이터가 없습니다.</div
 /* WW sections in older digests now live in the Wallenius tab */
 var secs = current.sections.filter(function(s){ return s.code!=="WW"; });
 var tot = 0; secs.forEach(function(s){ tot += (s.items||[]).length; });
+var mg = current._merged, mnote = "";
+if(mg){
+ mnote = '<div class="sub">'+(lang==="KR"
+  ? "📚 이 날짜 기사("+current._own+"건)가 적어 이전 "+(mg.length-1)+"개 호를 함께 보여드립니다: "+mg.map(function(p){ return p.date.slice(5).replace("-","/")+" "+p.n+"건"; }).join(" · ")
+  : "📚 This edition is short ("+current._own+" items), so the previous "+(mg.length-1)+" editions are merged in: "+mg.map(function(p){ return p.date.slice(5).replace("-","/")+" ("+p.n+")"; }).join(" · "))
+  + ' <button class="viewall" onclick="setMerge(false)">'+(lang==="KR"?"이 날짜만 보기":"This day only")+'</button></div>';
+} else if(current._thin && !mergeOn){
+ mnote = '<div class="sub"><button class="viewall" onclick="setMerge(true)">'+(lang==="KR"?"📚 이전 호와 병합해 보기":"📚 Merge with previous editions")+'</button></div>';
+}
 var html = '<div class="hero">'
-+ '<div><div class="big">'+(lang==="KR"?current.dateKR:current.dateEN)+' <span style="font-size:14px;color:var(--muted)">(KST)</span></div></div>'
++ '<div><div class="big">'+(lang==="KR"?current.dateKR:current.dateEN)+' <span style="font-size:14px;color:var(--muted)">(KST)</span></div>'+mnote+'</div>'
 + '<div class="stats"><div class="stat"><b>'+secs.length+'</b><span>'+(lang==="KR"?"카테고리":"categories")+'</span></div>'
 + '<div class="stat"><b>'+tot+'</b><span>'+(lang==="KR"?"기사":"items")+'</span></div></div></div>';
 
@@ -1564,7 +1573,8 @@ return hay.indexOf(q) >= 0;
 });
 if(!items.length) return;
 shown += items.length;
-var title = (lang==="KR"?esc(s.kTitle):esc(s.eTitle));
+var cc = CAT[s.code] || {i:"",kr:s.code,en:s.code};
+var title = esc((lang==="KR"?(s.kTitle||(cc.i+" "+cc.kr)):(s.eTitle||(cc.i+" "+cc.en))));
 html += '<section class="sec" id="sec-'+s.code+'"><h2>'+title
 + ' <button class="viewall" onclick="viewAll(\''+s.code+'\')">'+(lang==="KR"?"전체보기":"View all")+'</button>'
 + '</h2><div class="grid">';
@@ -1918,8 +1928,47 @@ document.getElementById("btnKR").classList.toggle("on", l==="KR");
 document.getElementById("btnEN").classList.toggle("on", l==="EN");
 paintTabs(); buildNav(); render();
 }
+/* ---------- merged daily view: thin editions are topped up with the previous editions ---------- */
+var MERGE_MIN = 30, MERGE_TARGET = 40, MERGE_MAX_DAYS = 6;
+var mergeOn = true;
+try{ if(localStorage.getItem("mddMerge")==="0") mergeOn = false; }catch(e){}
+function dgCount(dg){ var n=0; ((dg&&dg.sections)||[]).forEach(function(s){ if(s.code!=="WW") n += (s.items||[]).length; }); return n; }
+function mergeDigests(list){
+var base = list[0], bycode = {}, order = [], seen = {}, parts = [];
+list.forEach(function(dg, k){
+ var cnt = 0;
+ (dg.sections||[]).forEach(function(s){
+  if(!bycode[s.code]){ bycode[s.code] = {code:s.code, type:s.type, kTitle:s.kTitle, eTitle:s.eTitle, items:[]}; order.push(s.code); }
+  (s.items||[]).forEach(function(it){
+   var key = (it.url||"")+"|"+(it.title||"");
+   if(seen[key]) return; seen[key] = 1;
+   var o = it; if(k>0){ o = Object.assign({}, it); o._from = dg.date; }
+   bycode[s.code].items.push(o); if(s.code!=="WW") cnt++;
+  });
+ });
+ parts.push({date:dg.date, n:cnt});
+});
+var keys = Object.keys(CAT);
+order.sort(function(a,b){ var ia=keys.indexOf(a), ib=keys.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); });
+var m = Object.assign({}, base);
+m.sections = order.map(function(c){ return bycode[c]; });
+m._merged = parts; m._own = dgCount(base);
+return m;
+}
+function setMerge(on){ mergeOn = on; try{ localStorage.setItem("mddMerge", on?"1":"0"); }catch(e){} selectDate(current && current.date ? current.date : (window.DIGEST_MANIFEST||[])[0]); }
 function selectDate(d){
-loadDay(d, function(dg){ current = dg; viewMode = "day"; allCode=null; allItems=[]; allNil=null; allLoading=false; allReq++; paintTabs(); buildNav(); render(); });
+loadDay(d, function(dg){
+ var done = function(cur){ current = cur; viewMode = "day"; allCode=null; allItems=[]; allNil=null; allLoading=false; allReq++; paintTabs(); buildNav(); render(); };
+ if(!dg){ done(dg); return; }
+ var own = dgCount(dg);
+ if(!mergeOn || own >= MERGE_MIN){ var c = Object.assign({}, dg); c._merged = null; c._own = own; c._thin = own < MERGE_MIN; done(c); return; }
+ var man = window.DIGEST_MANIFEST || [], i0 = man.indexOf(d), prev = (i0>=0 ? man.slice(i0+1, i0+1+MERGE_MAX_DAYS) : []);
+ var acc = [dg], total = own;
+ (function next(i){
+  if(i >= prev.length || total >= MERGE_TARGET){ done(acc.length>1 ? mergeDigests(acc) : Object.assign({}, dg, {_merged:null, _own:own})); return; }
+  loadDay(prev[i], function(p){ if(p){ acc.push(p); total += dgCount(p); } next(i+1); }, true);
+ })(0);
+});
 }
 
 /* ---------- init ---------- */
