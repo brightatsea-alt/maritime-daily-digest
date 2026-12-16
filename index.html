@@ -1556,7 +1556,15 @@ if(mg){
   ? "📚 이 날짜 기사("+current._own+"건)가 적어 이전 "+(mg.length-1)+"개 호를 함께 보여드립니다: "+mg.map(function(p){ return p.date.slice(5).replace("-","/")+" "+p.n+"건"; }).join(" · ")
   : "📚 This edition is short ("+current._own+" items), so the previous "+(mg.length-1)+" editions are merged in: "+mg.map(function(p){ return p.date.slice(5).replace("-","/")+" ("+p.n+")"; }).join(" · "))
   + ' <button class="viewall" onclick="setMerge(false)">'+(lang==="KR"?"이 날짜만 보기":"This day only")+'</button></div>';
-} else if(current._thin && !mergeOn){
+}
+var tp = current._topped;
+if(tp){
+ mnote += '<div class="sub">'+(lang==="KR"
+  ? "🧩 섹션마다 최소 "+SEC_MIN+"건이 되도록 이전 호 기사 "+tp.n+"건을 함께 보여드립니다 ("+tp.first.slice(5).replace("-","/")+"~"+tp.last.slice(5).replace("-","/")+"호, 카드에 호 표시)"
+  : "🧩 "+tp.n+" items from earlier editions ("+tp.first.slice(5).replace("-","/")+"-"+tp.last.slice(5).replace("-","/")+") fill each section to at least "+SEC_MIN)
+  + (mg ? '' : ' <button class="viewall" onclick="setMerge(false)">'+(lang==="KR"?"이 날짜만 보기":"This day only")+'</button>') + '</div>';
+}
+if(!mg && !tp && current._thin && !mergeOn){
  mnote = '<div class="sub"><button class="viewall" onclick="setMerge(true)">'+(lang==="KR"?"📚 이전 호와 병합해 보기":"📚 Merge with previous editions")+'</button></div>';
 }
 var html = '<div class="hero">'
@@ -1956,16 +1964,53 @@ m._merged = parts; m._own = dgCount(base);
 return m;
 }
 function setMerge(on){ mergeOn = on; try{ localStorage.setItem("mddMerge", on?"1":"0"); }catch(e){} selectDate(current && current.date ? current.date : (window.DIGEST_MANIFEST||[])[0]); }
+/* every section shows at least SEC_MIN items: short sections are topped up from previous editions */
+var SEC_MIN = 6, SEC_MAX_DAYS = 60;
+function secShort(dg){ var have={}; ((dg&&dg.sections)||[]).forEach(function(s){ have[s.code]=(s.items||[]).length; });
+ return Object.keys(CAT).filter(function(c){ return c!=="WW" && (have[c]||0) < SEC_MIN; }); }
+function topUp(cur, d, cb){
+ var short = secShort(cur); if(!short.length){ cb(cur); return; }
+ var man = window.DIGEST_MANIFEST || [], i0 = man.indexOf(d);
+ var mergedDates = {}; (cur._merged||[]).forEach(function(p){ mergedDates[p.date]=1; });
+ var prev = (i0>=0 ? man.slice(i0+1, i0+1+SEC_MAX_DAYS) : []).filter(function(x){ return !mergedDates[x]; });
+ var bycode = {}, seen = {}, added = 0, from = {};
+ (cur.sections||[]).forEach(function(s){ bycode[s.code] = {code:s.code, type:s.type, kTitle:s.kTitle, eTitle:s.eTitle, items:(s.items||[]).slice()};
+  (s.items||[]).forEach(function(it){ seen[(it.url||"")+"|"+(it.title||"")]=1; }); });
+ (function next(i){
+  var still = short.filter(function(c){ return !bycode[c] || bycode[c].items.length < SEC_MIN; });
+  if(!still.length || i >= prev.length){
+   var keys = Object.keys(CAT), order = Object.keys(bycode);
+   order.sort(function(a,b){ var ia=keys.indexOf(a), ib=keys.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); });
+   var m = Object.assign({}, cur); m.sections = order.map(function(c){ return bycode[c]; });
+   var ds = Object.keys(from).sort();
+   m._topped = added ? {n:added, first:ds[0], last:ds[ds.length-1]} : null;
+   cb(m); return;
+  }
+  loadDay(prev[i], function(p){
+   if(p) (p.sections||[]).forEach(function(s){
+    if(still.indexOf(s.code) < 0) return;
+    if(!bycode[s.code]) bycode[s.code] = {code:s.code, type:s.type, kTitle:s.kTitle, eTitle:s.eTitle, items:[]};
+    (s.items||[]).forEach(function(it){
+     if(bycode[s.code].items.length >= SEC_MIN) return;
+     var key=(it.url||"")+"|"+(it.title||""); if(seen[key]) return; seen[key]=1;
+     var o = Object.assign({}, it); o._from = p.date; bycode[s.code].items.push(o); added++; from[p.date]=1;
+    });
+   });
+   next(i+1);
+  }, true);
+ })(0);
+}
 function selectDate(d){
 loadDay(d, function(dg){
  var done = function(cur){ current = cur; viewMode = "day"; allCode=null; allItems=[]; allNil=null; allLoading=false; allReq++; paintTabs(); buildNav(); render(); };
  if(!dg){ done(dg); return; }
  var own = dgCount(dg);
- if(!mergeOn || own >= MERGE_MIN){ var c = Object.assign({}, dg); c._merged = null; c._own = own; c._thin = own < MERGE_MIN; done(c); return; }
+ var fin = function(cur){ if(!mergeOn){ done(cur); return; } topUp(cur, d, done); };
+ if(!mergeOn || own >= MERGE_MIN){ var c = Object.assign({}, dg); c._merged = null; c._own = own; c._thin = own < MERGE_MIN || secShort(dg).length > 0; fin(c); return; }
  var man = window.DIGEST_MANIFEST || [], i0 = man.indexOf(d), prev = (i0>=0 ? man.slice(i0+1, i0+1+MERGE_MAX_DAYS) : []);
  var acc = [dg], total = own;
  (function next(i){
-  if(i >= prev.length || total >= MERGE_TARGET){ done(acc.length>1 ? mergeDigests(acc) : Object.assign({}, dg, {_merged:null, _own:own})); return; }
+  if(i >= prev.length || total >= MERGE_TARGET){ fin(acc.length>1 ? mergeDigests(acc) : Object.assign({}, dg, {_merged:null, _own:own})); return; }
   loadDay(prev[i], function(p){ if(p){ acc.push(p); total += dgCount(p); } next(i+1); }, true);
  })(0);
 });
