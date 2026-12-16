@@ -1965,7 +1965,7 @@ return m;
 }
 function setMerge(on){ mergeOn = on; try{ localStorage.setItem("mddMerge", on?"1":"0"); }catch(e){} selectDate(current && current.date ? current.date : (window.DIGEST_MANIFEST||[])[0]); }
 /* every section shows at least SEC_MIN items: short sections are topped up from previous editions */
-var SEC_MIN = 6, SEC_MAX_DAYS = 60;
+var SEC_MIN = 6, SEC_MAX_DAYS = 60, topTok = 0;
 function secShort(dg){ var have={}; ((dg&&dg.sections)||[]).forEach(function(s){ have[s.code]=(s.items||[]).length; });
  return Object.keys(CAT).filter(function(c){ return c!=="WW" && (have[c]||0) < SEC_MIN; }); }
 function topUp(cur, d, cb){
@@ -1976,28 +1976,31 @@ function topUp(cur, d, cb){
  var bycode = {}, seen = {}, added = 0, from = {};
  (cur.sections||[]).forEach(function(s){ bycode[s.code] = {code:s.code, type:s.type, kTitle:s.kTitle, eTitle:s.eTitle, items:(s.items||[]).slice()};
   (s.items||[]).forEach(function(it){ seen[(it.url||"")+"|"+(it.title||"")]=1; }); });
- (function next(i){
-  var still = short.filter(function(c){ return !bycode[c] || bycode[c].items.length < SEC_MIN; });
-  if(!still.length || i >= prev.length){
-   var keys = Object.keys(CAT), order = Object.keys(bycode);
-   order.sort(function(a,b){ var ia=keys.indexOf(a), ib=keys.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); });
-   var m = Object.assign({}, cur); m.sections = order.map(function(c){ return bycode[c]; });
-   var ds = Object.keys(from).sort();
-   m._topped = added ? {n:added, first:ds[0], last:ds[ds.length-1]} : null;
-   cb(m); return;
-  }
-  loadDay(prev[i], function(p){
-   if(p) (p.sections||[]).forEach(function(s){
-    if(still.indexOf(s.code) < 0) return;
-    if(!bycode[s.code]) bycode[s.code] = {code:s.code, type:s.type, kTitle:s.kTitle, eTitle:s.eTitle, items:[]};
-    (s.items||[]).forEach(function(it){
-     if(bycode[s.code].items.length >= SEC_MIN) return;
-     var key=(it.url||"")+"|"+(it.title||""); if(seen[key]) return; seen[key]=1;
-     var o = Object.assign({}, it); o._from = p.date; bycode[s.code].items.push(o); added++; from[p.date]=1;
-    });
+ var CH = 10;
+ function apply(p, still){
+  if(p) (p.sections||[]).forEach(function(s){
+   if(still.indexOf(s.code) < 0) return;
+   if(!bycode[s.code]) bycode[s.code] = {code:s.code, type:s.type, kTitle:s.kTitle, eTitle:s.eTitle, items:[]};
+   (s.items||[]).forEach(function(it){
+    if(bycode[s.code].items.length >= SEC_MIN) return;
+    var key=(it.url||"")+"|"+(it.title||""); if(seen[key]) return; seen[key]=1;
+    var o = Object.assign({}, it); o._from = p.date; bycode[s.code].items.push(o); added++; from[p.date]=1;
    });
-   next(i+1);
-  }, true);
+  });
+ }
+ function finish(){
+  var keys = Object.keys(CAT), order = Object.keys(bycode);
+  order.sort(function(a,b){ var ia=keys.indexOf(a), ib=keys.indexOf(b); return (ia<0?99:ia)-(ib<0?99:ib); });
+  var m = Object.assign({}, cur); m.sections = order.map(function(c){ return bycode[c]; });
+  var ds = Object.keys(from).sort();
+  m._topped = added ? {n:added, first:ds[0], last:ds[ds.length-1]} : null;
+  cb(m);
+ }
+ (function chunk(i){
+  var still = short.filter(function(c){ return !bycode[c] || bycode[c].items.length < SEC_MIN; });
+  if(!still.length || i >= prev.length){ finish(); return; }
+  var part = prev.slice(i, i+CH), got = new Array(part.length), left = part.length;
+  part.forEach(function(dd, j){ loadDay(dd, function(p){ got[j] = p; if(--left === 0){ got.forEach(function(g){ apply(g, short.filter(function(c){ return !bycode[c] || bycode[c].items.length < SEC_MIN; })); }); chunk(i+CH); } }, true); });
  })(0);
 }
 function selectDate(d){
@@ -2005,7 +2008,7 @@ loadDay(d, function(dg){
  var done = function(cur){ current = cur; viewMode = "day"; allCode=null; allItems=[]; allNil=null; allLoading=false; allReq++; paintTabs(); buildNav(); render(); };
  if(!dg){ done(dg); return; }
  var own = dgCount(dg);
- var fin = function(cur){ if(!mergeOn){ done(cur); return; } topUp(cur, d, done); };
+ var fin = function(cur){ done(cur); if(!mergeOn) return; var tok = ++topTok; topUp(cur, d, function(m){ if(tok === topTok && current === cur && viewMode === "day") done(m); }); };
  if(!mergeOn || own >= MERGE_MIN){ var c = Object.assign({}, dg); c._merged = null; c._own = own; c._thin = own < MERGE_MIN || secShort(dg).length > 0; fin(c); return; }
  var man = window.DIGEST_MANIFEST || [], i0 = man.indexOf(d), prev = (i0>=0 ? man.slice(i0+1, i0+1+MERGE_MAX_DAYS) : []);
  var acc = [dg], total = own;
