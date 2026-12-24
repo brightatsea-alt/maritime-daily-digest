@@ -1128,7 +1128,8 @@ fcSeg = i; fcTipHide(); paintTabs(); renderForecast();
 try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){window.scrollTo(0,0);}
 }
 
-function render(){
+function render(){ render0(); tabBanner(); }
+function render0(){
 if(viewMode==="forecast") return renderForecast();
 if(viewMode==="korea") return renderKorea();
 if(viewMode==="ww") return renderWw();
@@ -1838,7 +1839,7 @@ document.getElementById("tabFc").classList.toggle("on", viewMode==="forecast");
 document.getElementById("tabKr").classList.toggle("on", viewMode==="korea");
 document.getElementById("tabHr").classList.toggle("on", viewMode==="hr");
 document.getElementById("tabHro").classList.toggle("on", viewMode==="hro");
-document.getElementById("dateSel").style.display = other ? "none" : "";
+document.getElementById("dateSel").style.display = "";
 document.getElementById("search").style.display = (viewMode==="forecast") ? "none" : "";
 document.getElementById("tabDailyTxt").textContent = (lang==="KR") ? "일일 다이제스트" : "Daily Digest";
 document.getElementById("tabWwTxt").textContent = "Wallenius";
@@ -1861,7 +1862,7 @@ paintTabs(); document.getElementById("catNav").innerHTML = "";
 if(forecast){ render(); }
 else {
 document.getElementById("main").innerHTML = '<div class="empty">'+(lang==="KR"?"전망 데이터 불러오는 중…":"Loading forecast…")+'</div>';
-loadForecast(function(d){ forecast = d; paintTabs(); render(); });
+loadForecast(function(d){ forecast = tview(d); paintTabs(); render(); });
 }
 try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){window.scrollTo(0,0);}
 }
@@ -1874,7 +1875,7 @@ document.getElementById("catNav").innerHTML = "";
 if(korea){ buildNav(); render(); }
 else {
 document.getElementById("main").innerHTML = '<div class="empty">'+(lang==="KR"?"한국 해사동향 불러오는 중…":"Loading Korea notices…")+'</div>';
-loadKorea(function(d){ korea = d; buildNav(); render(); });
+loadKorea(function(d){ korea = tview(d); buildNav(); render(); });
 }
 try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){window.scrollTo(0,0);}
 }
@@ -1887,7 +1888,7 @@ document.getElementById("catNav").innerHTML = "";
 if(ww){ buildNav(); render(); }
 else {
 document.getElementById("main").innerHTML = '<div class="empty">'+(lang==="KR"?"Wallenius 소식 불러오는 중…":"Loading Wallenius news…")+'</div>';
-loadWw(function(d){ ww = d; buildNav(); render(); });
+loadWw(function(d){ ww = tview(d); buildNav(); render(); });
 }
 try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){window.scrollTo(0,0);}
 }
@@ -1901,7 +1902,7 @@ var T = HRTABS[key];
 if(T.data){ buildNav(); render(); }
 else {
 document.getElementById("main").innerHTML = '<div class="empty">'+esc(T.loadTxt[lang==="KR"?"KR":"EN"])+'</div>';
-loadHrTab(key, function(d){ T.data = d; if(viewMode===key){ buildNav(); render(); } });
+loadHrTab(key, function(d){ T.data = tview(d); if(viewMode===key){ buildNav(); render(); } });
 }
 try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){window.scrollTo(0,0);}
 }
@@ -1912,7 +1913,8 @@ function showDaily(){
 if(viewMode==="all"){ exitAll(true); return; }
 if(viewMode!=="tonnage" && viewMode!=="forecast" && viewMode!=="korea" && viewMode!=="ww" && !isHrMode(viewMode)) return;
 viewMode = "day"; allCode = null; allItems = [];
-paintTabs(); buildNav(); render();
+if(tabDate && current && current.date !== tabDate){ selectDate(tabDate); }
+else { paintTabs(); buildNav(); render(); }
 try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){window.scrollTo(0,0);}
 }
 function showTonnage(){
@@ -1924,7 +1926,7 @@ document.getElementById("catNav").innerHTML = "";
 if(tonnage){ buildNav(); render(); }
 else {
 document.getElementById("main").innerHTML = '<div class="empty">'+(lang==="KR"?"선복량 데이터 불러오는 중…":"Loading tonnage data…")+'</div>';
-loadTonnage(function(d){ tonnage = d; buildNav(); render(); });
+loadTonnage(function(d){ tonnage = tview(d); buildNav(); render(); });
 }
 try{window.scrollTo({top:0,behavior:"smooth"});}catch(e){window.scrollTo(0,0);}
 }
@@ -2004,6 +2006,7 @@ function topUp(cur, d, cb){
  })(0);
 }
 function selectDate(d){
+tabDate = d;
 loadDay(d, function(dg){
  var done = function(cur){ current = cur; viewMode = "day"; allCode=null; allItems=[]; allNil=null; allLoading=false; allReq++; paintTabs(); buildNav(); render(); };
  if(!dg){ done(dg); return; }
@@ -2019,6 +2022,55 @@ loadDay(d, function(dg){
 });
 }
 
+
+/* ---------- date view for every tab (2026-12-24): the date box applies to all tabs ----------
+   Items count as "new" on date D when their added date (it.added, else it.date) falls after the previous
+   edition date and on or before D. Items after D are hidden when an earlier date is chosen. */
+var tabDate = null, tabNewOnly = false;
+function prevEd(d){ var man = window.DIGEST_MANIFEST || [], i = man.indexOf(d); return (i>=0 && i+1<man.length) ? man[i+1] : null; }
+function tKey(it){ return String(it.added || it.date || "").slice(0,10); }
+function tview(raw){
+ if(!raw) return raw;
+ if(raw._raw) raw = raw._raw;
+ var man = window.DIGEST_MANIFEST || [], D = tabDate || man[0], P = prevEd(D), latest = (D === man[0]);
+ var stat = {n:0, all:0};
+ function keep(it){ var k = tKey(it); if(!latest && k && k > D) return null;
+  var nw = !!k && k <= D && (!P || k > P) || (latest && k > D);
+  if(tabNewOnly && !nw) return null;
+  stat.all++; if(nw) stat.n++;
+  if(!nw) return it;
+  var o = Object.assign({}, it); o._new = true;
+  ["title","eTitle","titleEN"].forEach(function(f){ if(o[f]) o[f] = "🆕 " + o[f]; });
+  return o; }
+ var v = Object.assign({}, raw); v._raw = raw;
+ if(raw.groups) v.groups = raw.groups.map(function(g){ var c = Object.assign({}, g); c.items = (g.items||[]).map(keep).filter(Boolean); return c; });
+ if(raw.segments) v.segments = raw.segments.map(function(sg){ var c = Object.assign({}, sg); c.evidence = (sg.evidence||[]).map(keep).filter(Boolean); return c; });
+ if(raw.top) v.top = raw.top.filter(function(t){ var k = tKey(t); return latest || !k || k <= D; });
+ if(v.groups) v.total = v.groups.reduce(function(a,g){ return a + g.items.length; }, 0);
+ v._tv = {D:D, P:P, n:stat.n, all:stat.all, upd: raw.updated || ""};
+ return v;
+}
+function retab(){
+ if(ww) ww = tview(ww); if(korea) korea = tview(korea); if(tonnage) tonnage = tview(tonnage); if(forecast) forecast = tview(forecast);
+ Object.keys(HRTABS).forEach(function(k){ if(HRTABS[k].data){ HRTABS[k].data = tview(HRTABS[k].data); HRTABS[k]._fl = null; } });
+}
+function setTabDate(d){ tabDate = d; retab(); buildNav(); render(); }
+function setTabNewOnly(on){ tabNewOnly = on; retab(); buildNav(); render(); }
+function tabBanner(){
+ if(viewMode==="day" || viewMode==="all") return;
+ var cur = viewMode==="ww" ? ww : viewMode==="korea" ? korea : viewMode==="tonnage" ? tonnage : viewMode==="forecast" ? forecast : (HRTABS[viewMode] && HRTABS[viewMode].data);
+ if(!cur || !cur._tv) return;
+ var t = cur._tv, main = document.getElementById("main"), KR = lang==="KR";
+ var stale = t.upd && t.upd < t.D;
+ var html = '<div class="sub" style="margin:0 0 14px;padding:10px 14px;border:1px solid #d7e3f4;border-radius:10px;background:#f4f8fd;font-size:14px">'
+  + (KR ? '📅 <b>'+t.D+'</b> 기준 · 이 날짜 새 뉴스 <b>'+t.n+'</b>건 <span style="color:#5b6b7f">(제목 앞 🆕, '+(t.P?t.P.slice(5).replace("-","/")+' 이후 추가':'')+')</span> · 전체 '+t.all+'건'
+       : '📅 As of <b>'+t.D+'</b> · <b>'+t.n+'</b> new items (🆕'+(t.P?', added after '+t.P:'')+') · '+t.all+' in all')
+  + ' <button class="viewall" onclick="setTabNewOnly('+(!tabNewOnly)+')">'+(tabNewOnly ? (KR?"전체 보기":"Show all") : (KR?"새 뉴스만 보기":"New only"))+'</button>'
+  + (t.upd ? ' <span style="color:#5b6b7f">· '+(KR?'탭 갱신일 ':'tab updated ')+t.upd+'</span>' : '')
+  + (stale && t.D === (window.DIGEST_MANIFEST||[])[0] ? ' <span style="color:#b45309">'+(KR?'· 이 탭은 아직 오늘 갱신되지 않았습니다':'· not yet refreshed today')+'</span>' : '')
+  + '</div>';
+ main.insertAdjacentHTML("afterbegin", html);
+}
 /* ---------- init ---------- */
 (function init(){
 var man = window.DIGEST_MANIFEST || [];
@@ -2027,7 +2079,7 @@ sel.innerHTML = man.map(function(d,i){ return '<option value="'+d+'">'+d+(i===0?
 document.getElementById("search").addEventListener("input", function(){ if(viewMode==="all") allPage=0; render(); });
 document.getElementById("btnKR").addEventListener("click", function(){ setLang("KR"); });
 document.getElementById("btnEN").addEventListener("click", function(){ setLang("EN"); });
-sel.addEventListener("change", function(){ selectDate(sel.value); });
+sel.addEventListener("change", function(){ if(viewMode!=="day" && viewMode!=="all"){ setTabDate(sel.value); } else { selectDate(sel.value); } });
 document.getElementById("tabDaily").addEventListener("click", showDaily);
 document.getElementById("tabWw").addEventListener("click", showWw);
 document.getElementById("tabSm").addEventListener("click", showSm);
